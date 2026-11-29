@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "username": "User",
+  "salt": "",
+  "passwordHash": "",
+  "wallpaper": "assets\\sample-wallpaper.jpg",
+  "avatar": "",
+  "avatarOffsetX": 0.0,
+  "avatarOffsetY": 0.0,
+  "avatarZoom": 1.0,
+  "hint": "",
+  "maxAttempts": 5,
+  "cooldownSeconds": 20,
+  "awakeTimeoutSeconds": 15,
+  "showEscapeHint": false,
+  "clock24h": true,
+  "fadeMs": 420,
+  "primaryOnly": false,
+  "hotkey": { "ctrl": true, "alt": true, "shift": true, "key": "Q" }
+}

@@ -1,0 +1,17 @@
+# 编译产物
+/target/
+*.exe
+*.pdb
+
+# 用户配置（含密码哈希与个人路径，不入库）
+config.json
+config.json.verify-backup
+config.json.bak
+
+# 运行时日志
+runtime.log
+
+# 编辑器
+.vscode/
+.idea/
+*.swp

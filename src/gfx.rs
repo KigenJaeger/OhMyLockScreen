@@ -1,0 +1,475 @@
+use std::ffi::c_void;
+use windows::core::PCWSTR;
+use std::path::Path;
+use windows::Win32::Foundation::{COLORREF, HANDLE, RECT, SIZE};
+use windows::Win32::Graphics::Gdi::*;
+
+pub fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
+}
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+pub struct Bitmap {
+    pub dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    pub w: i32,
+    pub h: i32,
+    pub bits: *mut u8,
+}
+
+impl Bitmap {
+    pub unsafe fn new(w: i32, h: i32) -> Option<Bitmap> {
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let dc = CreateCompatibleDC(HDC::default());
+        if dc.0.is_null() {
+            return None;
+        }
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = 0;
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bmp = match CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, HANDLE::default(), 0) {
+            Ok(b) => b,
+            Err(_) => {
+                let _ = DeleteDC(dc);
+                return None;
+            }
+        };
+        if bits.is_null() {
+            let _ = DeleteObject(HGDIOBJ(bmp.0));
+            let _ = DeleteDC(dc);
+            return None;
+        }
+        let old = SelectObject(dc, HGDIOBJ(bmp.0));
+        Some(Bitmap {
+            dc,
+            bmp,
+            old,
+            w,
+            h,
+            bits: bits as *mut u8,
+        })
+    }
+
+
+}
+
+impl Drop for Bitmap {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(HGDIOBJ(self.bmp.0));
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+pub unsafe fn create_font(size: i32, weight: i32, face: &str) -> HFONT {
+    let name = wide(face);
+    CreateFontW(
+        -size,
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET.0 as u32,
+        OUT_DEFAULT_PRECIS.0 as u32,
+        CLIP_DEFAULT_PRECIS.0 as u32,
+        CLEARTYPE_QUALITY.0 as u32,
+        (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+        PCWSTR(name.as_ptr()),
+    )
+}
+
+pub unsafe fn text_size(dc: HDC, font: HFONT, s: &str) -> (i32, i32) {
+    let old = SelectObject(dc, HGDIOBJ(font.0));
+    let w: Vec<u16> = s.encode_utf16().collect();
+    let mut size = SIZE::default();
+    let _ = GetTextExtentPoint32W(dc, &w, &mut size);
+    SelectObject(dc, old);
+    (size.cx, size.cy)
+}
+
+pub unsafe fn text(dc: HDC, font: HFONT, color: COLORREF, x: i32, y: i32, s: &str) {
+    if s.is_empty() {
+        return;
+    }
+    let old = SelectObject(dc, HGDIOBJ(font.0));
+    SetTextColor(dc, color);
+    SetBkMode(dc, TRANSPARENT);
+    let w: Vec<u16> = s.encode_utf16().collect();
+    let _ = TextOutW(dc, x, y, &w);
+    SelectObject(dc, old);
+}
+
+pub unsafe fn fill_rect(dc: HDC, rect: RECT, color: COLORREF) {
+    let brush = CreateSolidBrush(color);
+    FillRect(dc, &rect, brush);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+}
+
+pub unsafe fn round_rect(
+    dc: HDC,
+    rect: RECT,
+    radius: i32,
+    fill: Option<COLORREF>,
+    border: Option<(COLORREF, i32)>,
+) {
+    let brush = match fill {
+        Some(c) => CreateSolidBrush(c),
+        None => HBRUSH(GetStockObject(NULL_BRUSH).0),
+    };
+    let pen = match border {
+        Some((c, width)) => CreatePen(PS_SOLID, width, c),
+        None => HPEN(GetStockObject(NULL_PEN).0),
+    };
+    let old_brush = SelectObject(dc, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(dc, HGDIOBJ(pen.0));
+    let _ = RoundRect(
+        dc,
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+        radius * 2,
+        radius * 2,
+    );
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    if fill.is_some() {
+        let _ = DeleteObject(HGDIOBJ(brush.0));
+    }
+    if border.is_some() {
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
+pub unsafe fn ellipse(
+    dc: HDC,
+    cx: i32,
+    cy: i32,
+    rx: i32,
+    ry: i32,
+    fill: Option<COLORREF>,
+    border: Option<(COLORREF, i32)>,
+) {
+    let brush = match fill {
+        Some(c) => CreateSolidBrush(c),
+        None => HBRUSH(GetStockObject(NULL_BRUSH).0),
+    };
+    let pen = match border {
+        Some((c, width)) => CreatePen(PS_SOLID, width, c),
+        None => HPEN(GetStockObject(NULL_PEN).0),
+    };
+    let old_brush = SelectObject(dc, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(dc, HGDIOBJ(pen.0));
+    let _ = Ellipse(dc, cx - rx, cy - ry, cx + rx, cy + ry);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    if fill.is_some() {
+        let _ = DeleteObject(HGDIOBJ(brush.0));
+    }
+    if border.is_some() {
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
+pub unsafe fn load_wallpaper(path: &Path) -> Option<Bitmap> {
+    if !path.is_file() {
+        return None;
+    }
+    let img = image::open(path).ok()?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let bmp = Bitmap::new(w as i32, h as i32)?;
+    let src = rgba.as_raw();
+    let dst = std::slice::from_raw_parts_mut(bmp.bits, src.len());
+    let n = (w * h) as usize;
+    for i in 0..n {
+        let s = i * 4;
+        dst[s] = src[s + 2];
+        dst[s + 1] = src[s + 1];
+        dst[s + 2] = src[s];
+        dst[s + 3] = 255;
+    }
+    Some(bmp)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CropRect {
+    pub x: i32,
+    pub y: i32,
+    pub size: i32,
+}
+
+/// 从 src_w x src_h 的图里算出正方形裁剪区（纯函数，可单测）。
+/// zoom = 1.0 取满短边；越大取的区域越小（等于放大）。
+/// offset_x / offset_y 取 -1..=1：0 居中，-1 贴左/上边，1 贴右/下边。
+pub fn avatar_crop(src_w: i32, src_h: i32, zoom: f32, offset_x: f32, offset_y: f32) -> CropRect {
+    let src_w = src_w.max(1);
+    let src_h = src_h.max(1);
+    let base = src_w.min(src_h) as f32;
+    let zoom = if zoom.is_finite() { zoom.max(1.0) } else { 1.0 };
+    let size = (base / zoom).round().clamp(1.0, base) as i32;
+    let max_x = (src_w - size).max(0);
+    let max_y = (src_h - size).max(0);
+    let ox = if offset_x.is_finite() { offset_x.clamp(-1.0, 1.0) } else { 0.0 };
+    let oy = if offset_y.is_finite() { offset_y.clamp(-1.0, 1.0) } else { 0.0 };
+    let x = (max_x as f32 * (1.0 + ox) / 2.0).round() as i32;
+    let y = (max_y as f32 * (1.0 + oy) / 2.0).round() as i32;
+    CropRect {
+        x: x.clamp(0, max_x),
+        y: y.clamp(0, max_y),
+        size,
+    }
+}
+
+/// 把源图按裁剪参数取正方形，再按圆形裁剪画到 (cx, cy, r)。
+pub unsafe fn draw_circle_image(
+    dc: HDC,
+    cx: i32,
+    cy: i32,
+    r: i32,
+    src: &Bitmap,
+    zoom: f32,
+    offset_x: f32,
+    offset_y: f32,
+) {
+    if r <= 0 || src.w <= 0 || src.h <= 0 {
+        return;
+    }
+    let d = r * 2;
+    let crop = avatar_crop(src.w, src.h, zoom, offset_x, offset_y);
+    let sx = crop.x;
+    let sy = crop.y;
+    let side = crop.size;
+
+    let rgn = CreateEllipticRgn(cx - r, cy - r, cx + r + 1, cy + r + 1);
+    if rgn.0.is_null() {
+        return;
+    }
+    let saved = CreateRectRgn(0, 0, 0, 0);
+    let had_clip = if saved.0.is_null() { 0 } else { GetClipRgn(dc, saved) };
+
+    let _ = SelectClipRgn(dc, rgn);
+    let _ = SetStretchBltMode(dc, HALFTONE);
+    let _ = SetBrushOrgEx(dc, 0, 0, None);
+    let _ = StretchBlt(
+        dc,
+        cx - r,
+        cy - r,
+        d,
+        d,
+        src.dc,
+        sx,
+        sy,
+        side,
+        side,
+        SRCCOPY,
+    );
+
+    if had_clip == 1 {
+        let _ = SelectClipRgn(dc, saved);
+    } else {
+        let _ = SelectClipRgn(dc, HRGN::default());
+    }
+    if !saved.0.is_null() {
+        let _ = DeleteObject(HGDIOBJ(saved.0));
+    }
+    let _ = DeleteObject(HGDIOBJ(rgn.0));
+}
+
+/// 用固定 alpha 把 src 左上角混合到 dst 的矩形区域（用于唤醒区淡入淡出）。
+pub unsafe fn blend_rect(
+    dst: HDC,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    src: &Bitmap,
+    alpha: u8,
+) {
+    if alpha == 0 || w <= 0 || h <= 0 {
+        return;
+    }
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: alpha,
+        AlphaFormat: 0,
+    };
+    let _ = AlphaBlend(dst, x, y, w, h, src.dc, 0, 0, w, h, blend);
+}
+
+pub unsafe fn load_avatar(path: &Path) -> Option<Bitmap> {
+    load_wallpaper(path)
+}
+pub unsafe fn build_background(w: i32, h: i32, wall: Option<&Bitmap>) -> Option<Bitmap> {
+    let bg = Bitmap::new(w, h)?;
+    let mut painted_wall = false;
+
+    if let Some(src) = wall {
+        let sw = src.w as f64;
+        let sh = src.h as f64;
+        let dw = w as f64;
+        let dh = h as f64;
+        if sw > 0.0 && sh > 0.0 {
+            SetStretchBltMode(bg.dc, HALFTONE);
+            let _ = SetBrushOrgEx(bg.dc, 0, 0, None);
+            let scale = (dw / sw).max(dh / sh);
+            let crop_w = (dw / scale).min(sw);
+            let crop_h = (dh / scale).min(sh);
+            let sx = ((sw - crop_w) / 2.0) as i32;
+            let sy = ((sh - crop_h) / 2.0) as i32;
+            if StretchBlt(
+                bg.dc,
+                0,
+                0,
+                w,
+                h,
+                src.dc,
+                sx,
+                sy,
+                crop_w as i32,
+                crop_h as i32,
+                SRCCOPY,
+            ).as_bool()
+            {
+                painted_wall = true;
+            }
+        }
+    }
+
+    let px = std::slice::from_raw_parts_mut(bg.bits, (w as usize) * (h as usize) * 4);
+    if painted_wall {
+        let scx = w as f32 * 0.5;
+        let scy = h as f32 * 0.44;
+        let srx = (w as f32 * 0.20).max(1.0);
+        let sry = (h as f32 * 0.34).max(1.0);
+        for y in 0..h as usize {
+            let t = y as f32 / h as f32;
+            let sy = (y as f32 - scy) / sry;
+            let sy2 = sy * sy;
+            let row = y * (w as usize) * 4;
+            for x in 0..w as usize {
+                let sx = (x as f32 - scx) / srx;
+                let scrim = 0.26 / (1.0 + (sx * sx + sy2) * 1.6);
+                let a = (0.24 + 0.42 * t + scrim).min(0.86);
+                let inv = 1.0 - a;
+                let i = row + x * 4;
+                px[i] = (px[i] as f32 * inv + 5.0 * a) as u8;
+                px[i + 1] = (px[i + 1] as f32 * inv + 9.0 * a) as u8;
+                px[i + 2] = (px[i + 2] as f32 * inv + 16.0 * a) as u8;
+                px[i + 3] = 255;
+            }
+        }    } else {
+        let gx = w as f32 * 0.74;
+        let gy = h as f32 * 0.18;
+        let gr = (w.max(h) as f32) * 0.62;
+        for y in 0..h as usize {
+            let ty = y as f32 / h as f32;
+            let row = y * (w as usize) * 4;
+            for x in 0..w as usize {
+                let tx = x as f32 / w as f32;
+                let mut r = 8.0 + 20.0 * ty;
+                let mut g = 13.0 + 29.0 * ty;
+                let mut b = 25.0 + 48.0 * ty;
+                let dx = (x as f32 - gx) / gr;
+                let dy = (y as f32 - gy) / gr;
+                let d2 = (dx * dx + dy * dy).min(1.0);
+                let glow = (1.0 - d2) * (1.0 - d2) * 0.75;
+                r += 26.0 * glow;
+                g += 48.0 * glow;
+                b += 92.0 * glow;
+                let edge = ((tx - 0.5).abs() * 1.6).min(1.0) * 0.35
+                    + ((ty - 0.5).abs() * 1.2).min(1.0) * 0.25;
+                let k = 1.0 - edge;
+                let i = row + x * 4;
+                px[i] = (b * k) as u8;
+                px[i + 1] = (g * k) as u8;
+                px[i + 2] = (r * k) as u8;
+                px[i + 3] = 255;
+            }
+        }
+    }
+
+    Some(bg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crop_square_center() {
+        assert_eq!(
+            avatar_crop(400, 400, 1.0, 0.0, 0.0),
+            CropRect {
+                x: 0,
+                y: 0,
+                size: 400
+            }
+        );
+    }
+
+    #[test]
+    fn crop_wide_image_centers() {
+        let c = avatar_crop(400, 200, 1.0, 0.0, 0.0);
+        assert_eq!((c.x, c.y, c.size), (100, 0, 200));
+    }
+
+    #[test]
+    fn crop_tall_image_centers() {
+        let c = avatar_crop(200, 400, 1.0, 0.0, 0.0);
+        assert_eq!((c.x, c.y, c.size), (0, 100, 200));
+    }
+
+    #[test]
+    fn crop_offsets_hit_edges() {
+        assert_eq!(avatar_crop(400, 200, 1.0, -1.0, 0.0).x, 0);
+        assert_eq!(avatar_crop(400, 200, 1.0, 1.0, 0.0).x, 200);
+        assert_eq!(avatar_crop(200, 400, 1.0, 0.0, -1.0).y, 0);
+        assert_eq!(avatar_crop(200, 400, 1.0, 0.0, 1.0).y, 200);
+    }
+
+    #[test]
+    fn crop_zoom_shrinks_and_stays_centered() {
+        let c = avatar_crop(400, 400, 2.0, 0.0, 0.0);
+        assert_eq!((c.x, c.y, c.size), (100, 100, 200));
+    }
+
+    #[test]
+    fn crop_clamps_bad_values() {
+        let c = avatar_crop(400, 400, 0.2, 9.0, -9.0);
+        assert_eq!(c.size, 400);
+        assert_eq!((c.x, c.y), (0, 0));
+
+        let z = avatar_crop(400, 400, 1000.0, 0.0, 0.0);
+        assert_eq!(z.size, 1);
+        assert!(z.x >= 0 && z.x <= 399 && z.y >= 0 && z.y <= 399);
+    }
+
+    #[test]
+    fn crop_tiny_source() {
+        let c = avatar_crop(1, 1, 1.0, 0.0, 0.0);
+        assert_eq!((c.x, c.y, c.size), (0, 0, 1));
+        let c2 = avatar_crop(0, 0, 4.0, 0.0, 0.0);
+        assert_eq!(c2.size, 1);
+    }
+}

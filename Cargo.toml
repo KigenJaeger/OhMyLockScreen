@@ -1,0 +1,28 @@
+[package]
+name = "oh-my-lock-screen"
+version = "1.2.0"
+edition = "2021"
+description = "A fake Windows lock screen overlay (visual only, not a real lock) with a settings app"
+
+[dependencies]
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_HiDpi",
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemInformation",
+  "Win32_System_Registry",
+] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "gif"] }
+sha2 = "0.10"
+ab_glyph = "0.2"
+rfd = "0.15"
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
