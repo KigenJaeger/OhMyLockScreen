@@ -24,8 +24,10 @@ pub fn should_send_wake(now: u64, last: &AtomicU64) -> bool {
     true
 }
 
-unsafe fn post_wake(hwnd: HWND) {
-    let _ = PostMessageW(hwnd, WM_APP_WAKE, WPARAM(0), LPARAM(0));
+unsafe fn post_wake(hwnd: HWND, vk: u32) {
+    // 把虚拟键一起带过去：主线程据此认出“唤醒的那一下按键”，
+    // 不让它自己产生的字符进密码框（空格键唤醒不会被填成一个空格）。
+    let _ = PostMessageW(hwnd, WM_APP_WAKE, WPARAM(vk as usize), LPARAM(0));
 }
 
 static HWND_TARGET: AtomicIsize = AtomicIsize::new(0);
@@ -183,7 +185,10 @@ unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> 
 
         // 钩子级别的唤醒：不依赖窗口焦点，任何物理按键（包括被拦截的 Win/Alt+Tab）都算“有操作”。
         if !is_up && should_send_wake(GetTickCount64(), &LAST_WAKE) {
-            post_wake(HWND(HWND_TARGET.load(Ordering::SeqCst) as *mut core::ffi::c_void));
+            post_wake(
+                HWND(HWND_TARGET.load(Ordering::SeqCst) as *mut core::ffi::c_void),
+                vk as u32,
+            );
         }
 
         if is_blocked(vk) {

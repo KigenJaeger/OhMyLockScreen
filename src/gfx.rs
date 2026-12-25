@@ -121,6 +121,65 @@ pub unsafe fn fill_rect(dc: HDC, rect: RECT, color: COLORREF) {
     let _ = DeleteObject(HGDIOBJ(brush.0));
 }
 
+/// 画向右箭头：4 倍超采样 + 圆头圆角笔帽 + HALFTONE 缩小，得到抗锯齿、圆润的线条，
+/// 并在圆按钮里精确居中（不依赖字体字形的上下留白）。
+pub unsafe fn draw_arrow(dc: HDC, cx: i32, cy: i32, len: i32, color: COLORREF, width: i32) {
+    const SS: i32 = 4;
+    let len = len.max(8);
+    let width = width.max(1);
+    let dest_w = len + 12;
+    let side = dest_w * SS;
+    let Some(mut tmp) = Bitmap::new(side, side) else {
+        return;
+    };
+    std::ptr::write_bytes(tmp.bits, 0, (side * side * 4) as usize);
+
+    let white = rgb(255, 255, 255);
+    let lb = LOGBRUSH {
+        lbStyle: BS_SOLID,
+        lbColor: white,
+        lbHatch: 0,
+    };
+    let style = PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND;
+    let pen = ExtCreatePen(style, (width * SS) as u32, &lb, None);
+    let old = SelectObject(tmp.dc, HGDIOBJ(pen.0));
+    let c = side / 2;
+    let half = (len * SS) / 2;
+    let h = ((len as f32) * 0.36 * SS as f32).round().max(3.0) as i32;
+    let _ = MoveToEx(tmp.dc, c - half, c, None);
+    let _ = LineTo(tmp.dc, c + half, c);
+    let _ = MoveToEx(tmp.dc, c + half - h, c - h, None);
+    let _ = LineTo(tmp.dc, c + half, c);
+    let _ = LineTo(tmp.dc, c + half - h, c + h);
+    SelectObject(tmp.dc, old);
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+
+    // 白底黑图 -> 预乘 alpha 的目标色（DIB 为 BGRA 顺序）。
+    let r = (color.0 & 0xFF) as u32;
+    let g = ((color.0 >> 8) & 0xFF) as u32;
+    let b = ((color.0 >> 16) & 0xFF) as u32;
+    let n = (side * side) as usize;
+    for i in 0..n {
+        let p = i * 4;
+        let v = *tmp.bits.add(p) as u32;
+        *tmp.bits.add(p) = (b * v / 255) as u8;
+        *tmp.bits.add(p + 1) = (g * v / 255) as u8;
+        *tmp.bits.add(p + 2) = (r * v / 255) as u8;
+        *tmp.bits.add(p + 3) = v as u8;
+    }
+
+    let _ = SetStretchBltMode(dc, HALFTONE);
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    let x0 = cx - dest_w / 2;
+    let y0 = cy - dest_w / 2;
+    let _ = AlphaBlend(dc, x0, y0, dest_w, dest_w, tmp.dc, 0, 0, side, side, blend);
+}
+
 pub unsafe fn round_rect(
     dc: HDC,
     rect: RECT,
@@ -358,6 +417,7 @@ pub unsafe fn build_background(w: i32, h: i32, wall: Option<&Bitmap>) -> Option<
 
     let px = std::slice::from_raw_parts_mut(bg.bits, (w as usize) * (h as usize) * 4);
     if painted_wall {
+        // Muse 冷中性遮罩：冷近黑压暗（无暖棕），保留壁纸细节，让亮白文字与浅灰胶囊清晰可读。
         let scx = w as f32 * 0.5;
         let scy = h as f32 * 0.44;
         let srx = (w as f32 * 0.20).max(1.0);
@@ -369,41 +429,28 @@ pub unsafe fn build_background(w: i32, h: i32, wall: Option<&Bitmap>) -> Option<
             let row = y * (w as usize) * 4;
             for x in 0..w as usize {
                 let sx = (x as f32 - scx) / srx;
-                let scrim = 0.26 / (1.0 + (sx * sx + sy2) * 1.6);
-                let a = (0.24 + 0.42 * t + scrim).min(0.86);
+                let scrim = 0.24 / (1.0 + (sx * sx + sy2) * 1.6);
+                let a = (0.24 + 0.40 * t + scrim).min(0.84);
                 let inv = 1.0 - a;
                 let i = row + x * 4;
-                px[i] = (px[i] as f32 * inv + 5.0 * a) as u8;
-                px[i + 1] = (px[i + 1] as f32 * inv + 9.0 * a) as u8;
-                px[i + 2] = (px[i + 2] as f32 * inv + 16.0 * a) as u8;
+                px[i] = (px[i] as f32 * inv + 10.0 * a) as u8;
+                px[i + 1] = (px[i + 1] as f32 * inv + 11.0 * a) as u8;
+                px[i + 2] = (px[i + 2] as f32 * inv + 13.0 * a) as u8;
                 px[i + 3] = 255;
             }
-        }    } else {
-        let gx = w as f32 * 0.74;
-        let gy = h as f32 * 0.18;
-        let gr = (w.max(h) as f32) * 0.62;
+        }
+    } else {
+        // 默认回退：冷近黑 (#0E0F11) 的极浅明度过渡，无暖色、无高饱和渐变、不是纯黑。
         for y in 0..h as usize {
-            let ty = y as f32 / h as f32;
+            let t = y as f32 / h as f32;
             let row = y * (w as usize) * 4;
             for x in 0..w as usize {
-                let tx = x as f32 / w as f32;
-                let mut r = 8.0 + 20.0 * ty;
-                let mut g = 13.0 + 29.0 * ty;
-                let mut b = 25.0 + 48.0 * ty;
-                let dx = (x as f32 - gx) / gr;
-                let dy = (y as f32 - gy) / gr;
-                let d2 = (dx * dx + dy * dy).min(1.0);
-                let glow = (1.0 - d2) * (1.0 - d2) * 0.75;
-                r += 26.0 * glow;
-                g += 48.0 * glow;
-                b += 92.0 * glow;
-                let edge = ((tx - 0.5).abs() * 1.6).min(1.0) * 0.35
-                    + ((ty - 0.5).abs() * 1.2).min(1.0) * 0.25;
-                let k = 1.0 - edge;
+                let tx = (x as f32 / w as f32 - 0.5).abs() * 2.0;
+                let edge = (tx * tx * 5.0).min(5.0);
                 let i = row + x * 4;
-                px[i] = (b * k) as u8;
-                px[i + 1] = (g * k) as u8;
-                px[i + 2] = (r * k) as u8;
+                px[i] = (17.0 + 4.0 * t - edge * 0.4).max(10.0) as u8;
+                px[i + 1] = (18.0 + 4.0 * t - edge * 0.4).max(11.0) as u8;
+                px[i + 2] = (20.0 + 4.0 * t - edge * 0.4).max(13.0) as u8;
                 px[i + 3] = 255;
             }
         }

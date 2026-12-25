@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SYSTEMTIME};
+use windows::Win32::Foundation::{COLORREF, HWND, RECT, SYSTEMTIME};
 use windows::Win32::Graphics::Gdi::{DeleteObject, InvalidateRect, HDC, HFONT, HGDIOBJ};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -39,12 +39,12 @@ impl Fonts {
     pub unsafe fn new(s: f32) -> Fonts {
         Fonts {
             time: gfx::create_font((104.0 * s) as i32, 300, "Segoe UI Light"),
-            date: gfx::create_font((30.0 * s) as i32, 400, "Microsoft YaHei UI"),
-            name: gfx::create_font((22.0 * s) as i32, 600, "Microsoft YaHei UI"),
+            date: gfx::create_font((28.0 * s) as i32, 400, "Microsoft YaHei UI"),
+            name: gfx::create_font((17.0 * s) as i32, 500, "Microsoft YaHei UI"),
             body: gfx::create_font((17.0 * s) as i32, 400, "Microsoft YaHei UI"),
             small: gfx::create_font((14.0 * s) as i32, 400, "Microsoft YaHei UI"),
             tiny: gfx::create_font((12.0 * s) as i32, 400, "Microsoft YaHei UI"),
-            avatar: gfx::create_font((46.0 * s) as i32, 300, "Segoe UI Light"),
+            avatar: gfx::create_font((42.0 * s) as i32, 400, "Segoe UI Semibold"),
             arrow: gfx::create_font((22.0 * s) as i32, 400, "Segoe UI Symbol"),
         }
     }
@@ -60,15 +60,6 @@ impl Drop for Fonts {
                 let _ = DeleteObject(HGDIOBJ(f.0));
             }
         }
-    }
-}
-
-unsafe fn cursor_pos() -> Option<POINT> {
-    let mut p = POINT::default();
-    if GetCursorPos(&mut p).is_ok() {
-        Some(p)
-    } else {
-        None
     }
 }
 
@@ -88,7 +79,6 @@ pub struct App {
     pub frame: Option<gfx::Bitmap>,
     pub login_rect: RECT,
     pub dirty_rect: Option<RECT>,
-    pub last_cursor: Option<POINT>,
     pub fonts: Fonts,
     pub caret_on: bool,
     pub last_blink: u64,
@@ -157,7 +147,7 @@ impl App {
                 let avatar_cy = primary.top + (ph as f32 * 0.40) as i32;
                 let top = (avatar_cy - avatar_r - (70.0 * s) as i32).max(0);
                 let w = (620.0 * s) as i32;
-                let h = (430.0 * s) as i32;
+                let h = (480.0 * s) as i32;
                 let left = (cx - w / 2).max(0);
                 let right = (cx + w / 2).min(screen.w);
                 let bottom = (top + h).min(screen.h);
@@ -194,7 +184,6 @@ impl App {
                 frame: gfx::Bitmap::new(screen.w, screen.h),
                 login_rect,
                 dirty_rect: None,
-                last_cursor: cursor_pos(),
                 fonts: Fonts::new(scale),
                 caret_on: true,
                 last_blink: 0,
@@ -332,7 +321,8 @@ impl App {
                 );
             }
 
-            if !self.state.exiting && now.saturating_sub(self.last_focus) >= 500 {
+            // quiet 模式窗口停在屏幕外，绝不能抢焦点：否则用户正在打的字会掉进密码框。
+            if !self.quiet && !self.state.exiting && now.saturating_sub(self.last_focus) >= 500 {
                 self.last_focus = now;
                 if GetForegroundWindow() != self.hwnd {
                     let _ = SetForegroundWindow(self.hwnd);
@@ -415,8 +405,22 @@ impl App {
     }
 
     pub fn wake(&mut self) {
+        self.wake_inner(0);
+    }
+
+    /// 键盘唤醒：vk 用来识别“唤醒锁屏的那一下按键”，
+    /// 它自己产生的字符不能变成密码里的空格/字母。
+    pub fn wake_key(&mut self, vk: u32) {
+        self.wake_inner(vk);
+    }
+
+    fn wake_inner(&mut self, vk: u32) {
         let now = self.now();
-        self.state.wake(now);
+        if vk == 0 {
+            self.state.wake(now);
+        } else {
+            self.state.wake_from_key(now, vk);
+        }
         // 已经唤醒时也要重绘：持续操作会重置超时，界面上的倒计时/光标不能冻住
         if self.state.awake {
             self.mark_login();

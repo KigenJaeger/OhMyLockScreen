@@ -2,9 +2,80 @@ use crate::config::Config;
 
 pub type ExitFn = Box<dyn FnMut(i32)>;
 
-pub const FAST_FADE_MS: u64 = 260;
+pub const FAST_FADE_MS: u64 = 200;
 pub const SHAKE_MS: u64 = 470;
-pub const AWAKE_FADE_MS: u64 = 320;
+/// 唤醒淡入 280ms（进入 220–350ms）。
+pub const AWAKE_FADE_MS: u64 = 280;
+/// 回到静默淡出 180ms（退出 150–220ms，退出比进入快）。
+pub const AWAKE_FADE_OUT_MS: u64 = 180;
+
+/// Muse 标准缓动 `cubic-bezier(0.2, 0, 0, 1)` 的精确数值近似。
+/// 进入/退出都不用过冲回弹的弹簧，统一用这条减速曲线：起步快、尾段柔和收束。
+/// p <= 0 返回 0，p >= 1 收束到 1；单调不回弹。
+pub fn muse_ease(p: f32) -> f32 {
+    if !p.is_finite() || p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return 1.0;
+    }
+    // x(u) = 3(1-u)^2 u * 0.2 + u^3，y(u) = 3(1-u)u^2 + u^3
+    let x_at = |u: f32| {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * u * 0.2 + u * u * u
+    };
+    let mut lo = 0.0_f32;
+    let mut hi = 1.0_f32;
+    for _ in 0..24 {
+        let mid = (lo + hi) * 0.5;
+        if x_at(mid) < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let u = (lo + hi) * 0.5;
+    let inv = 1.0 - u;
+    let y = 3.0 * inv * u * u + u * u * u;
+    y.clamp(0.0, 1.0)
+}
+
+/// 开关/指示器专用弹簧阶跃（阻尼比 0.85，允许极轻微过冲），这段时间函数只用于开关。
+pub fn toggle_spring(p: f32) -> f32 {
+    if !p.is_finite() || p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return 1.0;
+    }
+    let zeta = 0.85_f32;
+    let wd = (1.0 - zeta * zeta).sqrt();
+    let wt = 7.0 * p;
+    let raw = 1.0
+        - (-zeta * wt).exp() * ((wd * wt).cos() + (zeta / wd) * (wd * wt).sin());
+    raw.clamp(0.0, 1.04)
+}
+
+/// 唤醒锁屏的那一下按键只负责唤醒，不写进密码（和 Windows 锁屏一致）。
+/// 同一个按键产生的 WM_CHAR 紧跟着唤醒消息到达，所以这个窗口不用长；
+/// 留 250ms 是给系统卡顿的余量，真实输入会立刻把防区消费掉。
+pub const CHAR_SWALLOW_MS: u64 = 250;
+
+/// 这个虚拟键按下后是否会产生一个可见字符（即会跟一条 WM_CHAR）。
+/// 只有这类键才需要在唤醒时吞掉它自己产生的字符；
+/// Shift/Ctrl/方向键/F 键不产生字符，不设防，免得更快输入的字符被误吞。
+pub fn key_types_char(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x20        // 空格
+        | 0x09 | 0x0D // Tab / Enter
+        | 0x30..=0x39 // 0-9
+        | 0x41..=0x5A // A-Z
+        | 0x60..=0x6F // 小键盘
+        | 0xBA..=0xC0 // 标点
+        | 0xDB..=0xDE // 标点
+    )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UnlockResult {
@@ -41,6 +112,8 @@ pub struct LockState {
     awake_fade_from: f32,
     awake_fade_start: u64,
     pub last_activity: u64,
+    /// 到这一刻为止，吞掉唤醒按键自己产生的那个字符（0 = 不设防）
+    swallow_char_until: u64,
     exit: ExitFn,
 }
 
@@ -64,6 +137,7 @@ impl LockState {
             awake_fade_from: 0.0,
             awake_fade_start: 0,
             last_activity: 0,
+            swallow_char_until: 0,
             exit,
         }
     }
@@ -83,6 +157,18 @@ impl LockState {
     pub fn input(&mut self, ch: u32, now: u64) -> bool {
         if self.exiting || !self.awake || self.is_locked_out(now) {
             return false;
+        }
+        // 空格在锁屏里只负责唤醒，永远不占密码位（不画圆点）。
+        if ch == 0x20 {
+            return false;
+        }
+        // 唤醒锁屏的那一下按键（比如字母）只负责唤醒，不进密码。
+        if self.swallow_char_until != 0 {
+            let until = self.swallow_char_until;
+            self.swallow_char_until = 0;
+            if now <= until && self.pwd.is_empty() {
+                return false;
+            }
         }
         match ch {
             8 => self.pwd.pop().is_some(),
@@ -170,7 +256,10 @@ impl LockState {
             if e >= f.dur {
                 0
             } else {
-                255 - ((255 * e) / f.dur.max(1)) as u8
+                // 解锁淡出也用标准曲线：开始快、尾段平稳落底；未到时长前至少留 1 防止提前硬切。
+                let p = e as f32 / f.dur as f32;
+                let a = (255.0 * (1.0 - muse_ease(p))).round() as u8;
+                a.max(1)
             }
         })
     }
@@ -182,9 +271,12 @@ impl LockState {
                 if e >= SHAKE_MS {
                     0
                 } else {
-                    let f = 1.0 - (e as f32 / SHAKE_MS as f32);
-                    let amp = 15.0 * f * scale.max(1.0);
-                    ((e as f32 * 0.06).sin() * amp) as i32
+                    // 弹簧式余振：衰减振荡，尾段自然停住而不是突然归零。
+                    let f = e as f32 / SHAKE_MS as f32;
+                    let decay = (-4.6 * f).exp();
+                    let wave = (f * std::f32::consts::TAU * 2.4).sin();
+                    let amp = 13.0 * scale.max(1.0);
+                    (wave * decay * amp) as i32
                 }
             }
             None => 0,
@@ -193,10 +285,26 @@ impl LockState {
 
     pub fn update_awake(&mut self, now: u64) {
         let target = if self.awake { 1.0 } else { 0.0 };
-        let p = (now.saturating_sub(self.awake_fade_start) as f32 / AWAKE_FADE_MS as f32)
+        let dur = if self.awake {
+            AWAKE_FADE_MS
+        } else {
+            AWAKE_FADE_OUT_MS
+        };
+        let p = (now.saturating_sub(self.awake_fade_start) as f32 / dur as f32).clamp(0.0, 1.0);
+        // 进入慢 (280ms)、退出快 (180ms)，统一 cubic-bezier(0.2,0,0,1)，无过冲回弹。
+        let k = muse_ease(p);
+        self.awake_alpha = (self.awake_fade_from + (target - self.awake_fade_from) * k)
             .clamp(0.0, 1.0);
-        self.awake_alpha = (self.awake_fade_from + (target - self.awake_fade_from) * p)
-            .clamp(0.0, 1.0);
+    }
+
+    /// 键盘唤醒：按键既算“有操作”，又不该把唤醒它的那个字符写进密码。
+    pub fn wake_from_key(&mut self, now: u64, vk: u32) -> bool {
+        let woke = self.wake(now);
+        // 空格本来就不进密码，不用设防；否则防区会误吞唤醒后真正输入的第一个字。
+        if woke && vk != 0x20 && key_types_char(vk) {
+            self.swallow_char_until = now.saturating_add(CHAR_SWALLOW_MS);
+        }
+        woke
     }
 
     pub fn wake(&mut self, now: u64) -> bool {
@@ -228,6 +336,7 @@ impl LockState {
         self.status.clear();
         self.status_bad = false;
         self.shake_start = None;
+        self.swallow_char_until = 0;
     }
 
     pub fn tick(&mut self, now: u64) -> Tick {
@@ -282,7 +391,7 @@ impl LockState {
         // 否则画面会永远停在上一步的 ~90% 透明度上。
         let target = if self.awake { 1.0 } else { 0.0 };
         if (self.awake_alpha - target).abs() > 0.002
-            || (self.awake_alpha - alpha_before).abs() > 0.0005
+            || self.awake_alpha != alpha_before
         {
             dirty = true;
         }
@@ -359,6 +468,62 @@ mod tests {
     }
 
     #[test]
+    fn waking_key_does_not_enter_password() {
+        let (_log, exit) = recorder();
+        let mut s = LockState::new(cfg(), exit);
+        // 用户习惯：敲空格唤醒，然后开始输密码
+        assert!(s.wake_from_key(1_000, 0x20), "VK_SPACE wakes");
+        assert!(
+            !s.input(0x20, 1_002),
+            "the space that woke the screen must not become a password char"
+        );
+        assert!(s.pwd.is_empty(), "no leftover space in the password");
+        assert!(s.input('1' as u32, 1_120), "typing right after wake works");
+        assert_eq!(s.pwd.len(), 1);
+    }
+
+    #[test]
+    fn mouse_wake_never_swallows_typing() {
+        let (_log, exit) = recorder();
+        let mut s = LockState::new(cfg(), exit);
+        s.wake(1_000);
+        assert!(s.input('a' as u32, 1_002), "mouse wake must not eat the first char");
+        assert_eq!(s.pwd.len(), 1);
+    }
+
+    #[test]
+    fn space_is_never_a_password_char() {
+        let (_log, exit) = recorder();
+        let mut s = LockState::new(cfg(), exit);
+        s.wake(1_000);
+        assert!(s.input('a' as u32, 1_100));
+        assert!(!s.input(0x20, 1_150), "space must never take a slot");
+        assert_eq!(s.pwd, vec!['a']);
+        assert!(!s.input(0x20, 1_900), "still ignored long after waking");
+        assert_eq!(s.pwd, vec!['a']);
+    }
+
+    #[test]
+    fn non_typing_key_wake_does_not_eat_next_char() {
+        let (_log, exit) = recorder();
+        let mut s = LockState::new(cfg(), exit);
+        // VK_SHIFT 不会产生字符，不该设防
+        assert!(s.wake_from_key(1_000, 0x10));
+        assert!(s.input('a' as u32, 1_050));
+        assert_eq!(s.pwd.len(), 1);
+    }
+
+    #[test]
+    fn only_char_producing_keys_are_guarded() {
+        for vk in [0x20u32, 0x41, 0x31, 0x0D, 0x09, 0xBB] {
+            assert!(key_types_char(vk), "vk 0x{vk:X} should be guarded");
+        }
+        for vk in [0x10u32, 0x11, 0x12, 0x1B, 0x25, 0x26, 0x27, 0x28, 0x70, 0x0D + 100] {
+            assert!(!key_types_char(vk), "vk 0x{vk:X} should not be guarded");
+        }
+    }
+
+    #[test]
     fn correct_password_starts_fade() {
         let (log, exit) = recorder();
         let mut s = LockState::new(cfg(), exit);
@@ -392,7 +557,11 @@ mod tests {
         let mut s = LockState::new(c, exit);
         s.begin_exit(1_000, false);
         assert_eq!(s.fade_alpha(1_000), Some(255));
-        assert_eq!(s.fade_alpha(1_200), Some(128));
+        // 标准减速曲线：前 100ms 已经淡掉一大半，中点明显快于线性。
+        let early = s.fade_alpha(1_100).unwrap();
+        assert!(early < 170, "early fade should be fast, got {early}");
+        let mid = s.fade_alpha(1_200).unwrap();
+        assert!(mid < 70, "mid fade should be well below linear 128, got {mid}");
         assert_eq!(s.fade_alpha(1_399), Some(1));
         assert!(!s.tick(1_399).finished);
         assert!(s.tick(1_400).finished);
@@ -411,6 +580,44 @@ mod tests {
     // ---- 静默 / 唤醒两态 ----
 
     #[test]
+    fn muse_ease_matches_standard_curve_without_overshoot() {
+        assert_eq!(muse_ease(0.0), 0.0);
+        assert_eq!(muse_ease(1.0), 1.0);
+        assert_eq!(muse_ease(-1.0), 0.0);
+        assert_eq!(muse_ease(2.0), 1.0);
+        assert_eq!(muse_ease(f32::NAN), 0.0);
+        // cubic-bezier(0.2,0,0,1)：起步快、尾段收束，中点远高于线性，但永不超过 1。
+        let mid = muse_ease(0.5);
+        assert!(mid > 0.85 && mid < 1.0, "mid = {mid}");
+        let mut prev = 0.0_f32;
+        for i in 1..=100 {
+            let v = muse_ease(i as f32 / 100.0);
+            assert!((0.0..=1.0).contains(&v), "out of range at {i}: {v}");
+            assert!(v + 1e-4 >= prev, "not monotonic at {i}: {prev} -> {v}");
+            prev = v;
+        }
+        // 开关弹簧：允许极轻微过冲（阻尼比 0.85），但幅度很小。
+        let peak = (0..=100)
+            .map(|i| toggle_spring(i as f32 / 100.0))
+            .fold(0.0_f32, f32::max);
+        assert!(peak > 1.0 && peak <= 1.04, "toggle spring peak = {peak}");
+        assert_eq!(toggle_spring(1.0), 1.0);
+    }
+
+    #[test]
+    fn shake_is_damped_spring_and_settles() {
+        let (_log, exit) = recorder();
+        let mut s = LockState::new(cfg(), exit);
+        s.shake_start = Some(1_000);
+        let early = s.shake_offset(1_040, 1.0);
+        let mid = s.shake_offset(1_200, 1.0).abs();
+        assert!(early.abs() > 0, "shake should move right after wrong password");
+        assert!(mid < 13, "amplitude should decay ({mid})");
+        assert_eq!(s.shake_offset(1_000 + SHAKE_MS, 1.0), 0);
+        assert_eq!(s.shake_offset(2_000, 1.0), 0);
+    }
+
+    #[test]
     fn starts_silent() {
         let (_log, exit) = recorder();
         let s = LockState::new(cfg(), exit);
@@ -425,17 +632,28 @@ mod tests {
         assert!(s.wake(1_000));
         assert!(s.awake);
 
-        s.tick(1_160);
+        s.tick(1_080);
         assert!(
             s.awake_alpha > 0.2 && s.awake_alpha < 0.8,
             "alpha mid fade = {}",
             s.awake_alpha
         );
 
-        s.tick(1_400);
+        s.tick(1_279);
+        assert!(s.awake_alpha < 1.0, "enter fade lasts 280ms");
+        s.tick(1_280);
         assert_eq!(s.awake_alpha, 1.0);
         s.tick(1_900);
         assert_eq!(s.awake_alpha, 1.0, "must stay at 1.0");
+
+        // 退出更快：180ms 就结束（打开慢、关闭快）。
+        s.sleep(3_000);
+        s.tick(3_100);
+        assert!(s.awake_alpha > 0.0 && s.awake_alpha < 1.0, "mid exit = {}", s.awake_alpha);
+        s.tick(3_180);
+        assert_eq!(s.awake_alpha, 0.0, "exit fade lasts 180ms");
+        assert_eq!(AWAKE_FADE_MS, 280);
+        assert_eq!(AWAKE_FADE_OUT_MS, 180);
     }
 
     #[test]

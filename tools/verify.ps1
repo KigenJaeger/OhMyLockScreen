@@ -250,9 +250,10 @@ function Press-Enter($h) {
 function Post-Emergency($h) {
     [Vf]::PostMessageW($h, 0x8000 + 11, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 }
-function Wake-App($h) {
-    # WM_APP + 12：钩子发出的唤醒消息，和真实按键走同一条路径
-    [Vf]::PostMessageW($h, 0x8000 + 12, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+function Wake-App($h, [int]$vk = 0) {
+    # WM_APP + 12：钩子发出的唤醒消息，和真实按键走同一条路径；
+    # wParam 带上按下的虚拟键（0x20 = 空格），用来验证“唤醒键不进密码”
+    [Vf]::PostMessageW($h, 0x8000 + 12, [IntPtr]$vk, [IntPtr]::Zero) | Out-Null
 }
 
 function Wait-Exit($proc, $ms) {
@@ -288,7 +289,7 @@ Report 'window size == full screen' ($w -eq [Vf]::GetSystemMetrics(78) -and $hh 
 $ex = [Vf]::GetWindowLongW($h, -20)
 Report 'topmost+toolwindow+layered' ((($ex -band 0x8) -ne 0) -and (($ex -band 0x80) -ne 0) -and (($ex -band 0x80000) -ne 0)) ("exstyle=0x{0:X}" -f $ex)
 $grabOk = Grab $h (Join-Path $shots '01-lock-silent.png')
-$silentRing = if ($grabOk) { Count-Color (Join-Path $shots '01-lock-silent.png') @(150,160,180) 4 } else { -1 }
+$silentRing = if ($grabOk) { Count-Color (Join-Path $shots '01-lock-silent.png') @(0,99,210) 4 } else { -1 }
 Report 'starts in silent state' ($silentRing -eq 0) ("avatar pixels=" + $silentRing)
 
 # --- 2. 静默态帧稳定性：5 轮 x 3 帧，全部 diff=0 ---
@@ -341,7 +342,7 @@ for ($w = 0; $w -lt 30; $w++) {
 Start-Sleep -Milliseconds 100
 $awakeShot = Join-Path $shots '02-lock-awake.png'
 $null = Grab $h $awakeShot
-$awakeRing = Count-Color $awakeShot @(150,160,180) 4
+$awakeRing = Count-Color $awakeShot @(0,99,210) 4
 Report 'wakes on key press' ($awakeOk -and ($awakeRing -gt 0)) ("state awake=" + $awakeOk + " avatar pixels=" + $awakeRing)
 
 # --- 5. wrong password ---
@@ -358,6 +359,28 @@ Start-Sleep -Milliseconds 150
 $aliveMid = -not $p.HasExited
 $gone = Wait-Exit $p 2000
 Report 'fade + exit after correct password' ($aliveMid -and $gone) ("fading at 150ms=" + $aliveMid + ", exited=" + $gone)
+
+# --- 6b. 空格唤醒：唤醒用的空格不能变成密码里的空格 ---
+$p = Start-App $lockArgs
+$h = Get-AppWindow $p
+Start-Sleep -Milliseconds 500
+Wake-App $h 0x20
+Start-Sleep -Milliseconds 120
+[Vf]::PostMessageW($h, 0x0102, [IntPtr]0x20, [IntPtr]::Zero) | Out-Null
+Start-Sleep -Milliseconds 200
+$stW = Get-State
+$wakeSpaceOk = ($stW.awake -eq '1') -and ($stW.pwd -eq '0')
+Type-Text $h '1'
+Start-Sleep -Milliseconds 150
+$stT = Get-State
+$afterTypeOk = ($stT.pwd -eq '1')
+[Vf]::PostMessageW($h, 0x0102, [IntPtr]0x20, [IntPtr]::Zero) | Out-Null
+Start-Sleep -Milliseconds 150
+$stS = Get-State
+$spaceLaterOk = ($stS.pwd -eq '1')
+Report 'space never takes a password slot' ($wakeSpaceOk -and $afterTypeOk -and $spaceLaterOk) ("after wake: awake=" + $stW.awake + " pwd=" + $stW.pwd + ", typed=" + $stT.pwd + ", space later ignored=" + $spaceLaterOk)
+Get-Process OhMyLockScreen -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 300
 
 # --- 7. emergency message ---
 $p = Start-App $lockArgs
@@ -410,7 +433,7 @@ for ($round = 1; $round -le 5; $round++) {
     Start-Sleep -Milliseconds 100
     $awakeShot = Join-Path $shots ("_awake-{0}.png" -f $round)
     $null = Grab $h $awakeShot
-    $ringAwake = Count-Color $awakeShot @(150,160,180) 4
+    $ringAwake = Count-Color $awakeShot @(0,99,210) 4
 
     Type-Text $h '1234'
     $pwdTyped = 0
@@ -421,7 +444,7 @@ for ($round = 1; $round -le 5; $round++) {
     }
     $dotsShot = Join-Path $shots ("_dots-{0}.png" -f $round)
     $null = Grab $h $dotsShot
-    $dotsTyped = Count-ColorIn $dotsShot @(236,240,248) 3 700 570 1220 690
+    $dotsTyped = Count-ColorIn $dotsShot @(19,19,19) 3 700 570 1220 690
 
     $awakeBack = '1'
     for ($w = 0; $w -lt 80; $w++) {
@@ -432,7 +455,7 @@ for ($round = 1; $round -le 5; $round++) {
     $pwdAfterSleep = [int]((Get-State).pwd)
     $silentShot = Join-Path $shots ("_silent-{0}.png" -f $round)
     $null = Grab $h $silentShot
-    $ringBack = Count-Color $silentShot @(150,160,180) 4
+    $ringBack = Count-Color $silentShot @(0,99,210) 4
 
     Wake-App $h
     for ($w = 0; $w -lt 30; $w++) {
@@ -444,7 +467,7 @@ for ($round = 1; $round -le 5; $round++) {
     $afterShot = Join-Path $shots ("_after-{0}.png" -f $round)
     $null = Grab $h $afterShot
     $pwdAfterWake = [int]((Get-State).pwd)
-    $dotsAfter = Count-ColorIn $afterShot @(236,240,248) 3 700 570 1220 690
+    $dotsAfter = Count-ColorIn $afterShot @(19,19,19) 3 700 570 1220 690
 
     if ($awakeOk -and ($ringAwake -gt 0) -and ($awakeBack -eq '0') -and ($ringBack -eq 0)) { $sleepOk++ }
     if (($pwdTyped -ge 4) -and ($pwdAfterSleep -eq 0) -and ($pwdAfterWake -eq 0) -and ($dotsAfter -eq 0)) { $clearOk++ }

@@ -411,22 +411,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_SYSCHAR => LRESULT(0),
-        WM_MOUSEMOVE => {
-            let mut p = POINT::default();
-            if GetCursorPos(&mut p).is_ok() {
-                let moved = match app.last_cursor {
-                    Some(c) => c.x != p.x || c.y != p.y,
-                    None => true,
-                };
-                app.last_cursor = Some(p);
-                if moved {
-                    app.wake();
-                }
-            }
-            LRESULT(0)
-        }
+        // 鼠标只是“路过”不算操作：移动唤醒太容易误触，只有点击/滚轮才算。
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            app.wake();
+            app.wake_key(wparam.0 as u32);
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_MOUSEWHEEL | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
@@ -481,7 +468,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         m if m == hook::WM_APP_WAKE => {
-            app.wake();
+            // 钩子把按下的虚拟键带过来，唤醒它的那个字符不进密码
+            app.wake_key(wparam.0 as u32);
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),

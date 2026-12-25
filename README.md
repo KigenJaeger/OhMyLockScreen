@@ -1,6 +1,7 @@
-# OhMyLockScreen — Windows 伪锁屏（Material 设置界面 + 两态锁屏）
+# OhMyLockScreen — Windows 伪锁屏（Muse 冷中性风格设置界面 + 两态锁屏）
 
-一个盖在所有窗口最上面的全屏“假锁屏”，外加一个 Material 风格的设置窗口。
+一个盖在所有窗口最上面的全屏“假锁屏”，外加一个 Muse 风格的设置窗口。
+界面采用 **Muse 冷中性（2026-12-24）** 设计：浅色底 `#FCFCFC / #F3F4F6`、纯白卡片 `#FFFFFF`、灰色控件 `#E9EAEC`、浅蓝容器 `#CAE5FF`、功能强调蓝 `#0063D2`（只做小面积点缀）、近黑主文字 `#131313`、次级灰 `#8A8D91`、细分隔 `#E5E6E8`、轨道 `#ECECEC`；无暖米白/陶土色、无塑料渐变和重阴影。锁屏作为深色态使用同源冷近黑底 + 冷灰表面 + 亮文字 + 同一支功能蓝。
 Windows 本身**没有锁、也没有被挂起**——底下所有程序、声音、下载、Cindy 任务都照常运行。
 
 - 双击 `OhMyLockScreen.exe` → 打开**设置界面**（左侧导航 + 卡片）
@@ -10,13 +11,18 @@ Windows 本身**没有锁、也没有被挂起**——底下所有程序、声�
 > 它不是安全锁：任何人碰到键盘鼠标都能退出，这恰恰是安全兜底的设计。
 > 真要保护数据，请用 **Win + L**。
 
-| 设置界面（Material） | 静默态 | 唤醒态 |
+| 设置界面（Muse 冷中性） | 静默态 | 唤醒态 |
 | --- | --- | --- |
-| ![设置](screenshots/11-settings-material.png) | ![静默](screenshots/01-lock-silent.png) | ![唤醒](screenshots/02-lock-awake.png) |
+| ![设置](screenshots/muse-2026-12/settings-appearance.png) | ![静默](screenshots/muse-2026-12/01-lock-silent.png) | ![唤醒](screenshots/muse-2026-12/02-lock-awake.png) |
 
-自定义头像效果（圆形裁切，图片来自 `assets\sample-avatar.png`）：
+更多截图在 `screenshots/muse-2026-12/`：
 
-裁剪位置不同，锁屏头像跟着变（左：偏左放大；右：偏右放大）：
+- 锁屏：`01-lock-silent.png`（静默）、`02-lock-awake.png`（唤醒 + 自定义头像）、`03-wrong-password.png`（密码错误）、`04-lock-typed.png`（已输入 4 位）、`05-lock-awake-fallback-avatar.png`（无头像回退首字母）、`06-lock-fallback-bg.png`（壁纸缺失回退冷灰底）
+- 设置界面：`settings-appearance.png`（外观/裁剪圆形预览）、`settings-account.png`（账户）、`settings-hotkey.png`（快捷键）、`settings-behavior.png`（行为）、`settings-about.png`（关于）
+
+动效：进入 280ms / 退出 180ms，统一 `cubic-bezier(0.2, 0, 0, 1)` 减速曲线（`state::muse_ease`，精确数值求解，无过冲）、无列表 stagger；登录区淡入时从下方约 16px 处上浮；设置界面页面切换 220ms 淡入 + 轻微上移，开关/指示器才用阻尼比 0.85 的弹簧（`toggle_spring`），弹窗提示淡入位移。锁屏配色：文字 `#F5F6F7` / 次级 `#AAADB2`、功能蓝 `#0063D2`（提交箭头圆钮、光标、聚焦细描边）、密码框 `#E9EAEC` 胶囊 + 近黑圆点 `#131313`、名字白色小胶囊 + 近黑字；自定义壁纸叠加冷色近黑暗角遮罩，无壁纸时回退冷灰 `#0E0F11` 纯色渐变。验证脚本的颜色探针已同步改为新的强调蓝 `#0063D2` 与圆点色 `#131313`。
+
+自定义头像圆形裁切（示例图片 `assets\sample-avatar.png`）与不同裁剪位置：
 
 | 裁剪 A | 裁剪 B |
 | --- | --- |
@@ -27,15 +33,18 @@ Windows 本身**没有锁、也没有被挂起**——底下所有程序、声�
 1. 双击 `OhMyLockScreen.exe`，打开设置窗口。
 2. 默认密码 **1234**（配置文件里只存加盐哈希）。
 3. 想改密码：左侧“账户”→ 填两次新密码 → 右下角“保存设置”。
-4. 点“立即进入伪锁屏”测试：**刚进去是静默态**（只有壁纸/时钟），动一下鼠标或按任意键 → 淡入登录区。
+4. 点“立即进入伪锁屏”测试：**刚进去是静默态**（只有壁纸/时钟），按任意键或点一下鼠标 → 淡入登录区。
 5. 输入正确密码 + 回车（或点密码框右侧箭头）→ 淡出回到桌面。
 6. 想立刻退出：**Ctrl + Alt + Shift + Q**。
 
 ## 锁屏的两态
 
 - **静默态（默认）**：只显示壁纸、大时钟、日期。没有头像、用户名、密码框。
-- **唤醒态**：鼠标移动 / 点击 / 滚轮 / 任意按键 → 登录区在约 0.32 秒内淡入。
+- **唤醒态**：点击（左/右/中键）/ 滚轮 / 任意按键 → 登录区在约 0.32 秒内淡入。
+  **鼠标只是移动不唤醒**（鼠标划过屏幕、桌面宠物或其它程序挪光标都不会把登录框弹出来），必须真的点一下或按键。
   按键唤醒走**全局键盘钩子**，不依赖窗口焦点：焦点被别的程序抢走、或被全屏程序压住时，照样能唤醒。
+- **空格不进密码**：空格在锁屏里只负责唤醒，任何时候按都不会占密码位（不会多出一个圆点），所以密码不支持空格；设置界面保存含空格的密码会提示。
+- **唤醒的那一下按键不进密码**：习惯用字母/数字唤醒时，唤醒它的那个字符也不会变成密码的第一位。
 - **自动回退**：唤醒后 `awakeTimeoutSeconds` 秒（默认 15）没有任何操作 → 登录区淡出，回到静默。
   设为 `0` 表示永不自动回退。
 - 进锁屏时永远是静默态。
@@ -47,17 +56,17 @@ Windows 本身**没有锁、也没有被挂起**——底下所有程序、声�
 绘制是**双缓冲**的：状态一变就把整帧画进内存位图（只在 tick 里 dirty 时渲染），WM_PAINT / WM_PRINT 都只做一次 BitBlt；光标只在“已唤醒且密码框里有字”时按脏区刷新，时钟只在分钟变化时重绘。所以静默/唤醒界面不会闪，截图和屏幕也永远一致。
 空闲时定时器自动降到 500ms（唤醒态 100ms、淡入淡出 16ms），实测静默态 CPU 约 **0.06%（整机 16 核）≈ 1% 单核**。
 
-## 设置界面（Material 风格）
+## 设置界面（Muse 冷中性风格）
 
-左边是导航（外观 / 账户 / 快捷键 / 行为 / 关于），右边一次只显示一个分类的卡片，不再是长滚动列表。
+左边是 220px 导航栏（外观 / 账户 / 快捷键 / 行为 / 关于，选中项浅蓝 `#CAE5FF` 胶囊 + 功能蓝图标），右边一次只显示一个分类的圆角卡片（圆角 18dp、白底、克制的细边与极轻阴影），页面切换 220ms 淡入上移，不再硬切。
 
-- **外观**：壁纸（浏览… / 清除 / 缩略图）、头像（浏览… / 清除 / 预览）、显示（24 小时制、右下角提示、只遮主屏）
-- **账户**：用户名、新密码 + 确认密码、显示/隐藏、密码框提示文字
+- **外观**：壁纸（浏览… / 清除 / 缩略图）、头像（浏览… / 清除 / 圆形预览 + 缩放/水平/垂直三个滑块实时更新）、锁屏显示（24 小时制、右下角提示、只遮主屏）
+- **账户**：用户名、新密码 + 确认密码、显示/隐藏开关、密码框提示文字
 - **快捷键**：当前组合 + “重新设置”（按键即录制）、固定逃生门说明、其他退出方式
-- **行为**：错误次数上限、冷却秒数、唤醒超时、淡出时长、开机自启（读注册表真实状态）
+- **行为**：开机自启（读注册表真实状态）、唤醒后退回静默、错误次数上限、超限冷却、解锁淡出时长
 - **关于**：版本、文件位置、隐私与安全说明
 
-Material 配色：背景 `#121212`，卡片 `#1E1E24`，主色 `#6200EE`，强调色 `#BB86FC`，文字 `#E6E8F0`；按钮胶囊圆角、开关是自绘的胶囊滑块。
+配色：设置底色 `#F3F4F6`，卡片 `#FFFFFF`，灰控件/输入框 `#E9EAEC`，浅蓝容器 `#CAE5FF`，功能强调蓝 `#0063D2` 只用于主按钮、选中导航与开关等小面积元素，文字 `#131313`，次级 `#8A8D91`，分隔 `#E5E6E8`；按钮与输入框大圆角胶囊化，开关是自绘胶囊滑块（阻尼 0.85 弹簧），保存成功/错误提示为淡入位移胶囊。
 
 ## 配置文件 config.json（v2）
 
@@ -161,7 +170,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 ## 测试
 
 ~~~powershell
-cargo test --release      # 29 个单元测试
+cargo test --release      # 37 个单元测试
 powershell -ExecutionPolicy Bypass -File .\tools\verify.ps1            # 端到端，默认 quiet 模式，不挡屏幕
 powershell -ExecutionPolicy Bypass -File .\tools\verify.ps1 -Visible   # 验证真正的全屏置顶窗口（需要机器空闲）
 ~~~
@@ -169,7 +178,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\verify.ps1 -Visible   # 验证�
 单元测试：
 
 - `config.rs`：缺失配置、JSON 截断/乱码/多余逗号、空密码与空 `passwordHash`、字段类型错误、转义往返、旧明文迁移、非法快捷键回退、SHA-256 参考值。
-- `state.rs`：错误次数累加、冷却到期恢复、正确密码进入淡出、两次紧急退出（注入回调）、淡出进度；**静默/唤醒**：初始静默、唤醒淡入并封顶 1.0、超时淡出回静默、`awakeTimeoutSeconds = 0` 永不回退、静默态拒绝密码输入；回到静默时清空密码缓冲与错误提示。
+- `state.rs`：错误次数累加、冷却到期恢复、正确密码进入淡出、两次紧急退出（注入回调）、淡出进度；**Muse 冷中性动效**：`muse_ease` 拟合 `cubic-bezier(0.2, 0, 0, 1)` 且无过冲（进入 280ms / 退出 180ms）、开关弹簧轻微过冲后收敛、抖动为阻尼弹簧收敛；**静默/唤醒**：初始静默、唤醒淡入并封顶 1.0、超时淡出回静默、`awakeTimeoutSeconds = 0` 永不回退、静默态拒绝密码输入；回到静默时清空密码缓冲与错误提示；**唤醒键不进密码**：空格唤醒不产生字符、空格任何时刻都不占密码位、鼠标唤醒不吃首字符、Shift 等不产生字符的键不设防。
 - `hook.rs`：紧急键“按一次只触发一次、松开后重新武装”；唤醒消息 50ms 节流。
 
 `tools\verify.ps1` 默认用 quiet 模式（窗口停在屏幕外、钩子只挂不拦、不注册热键），不会遮挡或抢你的前台；要验证真正的全屏置顶界面用 `-Visible`（请在空闲时跑）。它会启动 `--lock`、抓窗口画面、注入消息，并检查：
@@ -185,13 +194,14 @@ mode: quiet (off-screen, does not disturb the desktop)
 [PASS] silent frames stable x5           rounds=5 attempts=5 woke=0
 [PASS] hook + hotkey registered          hook=passive (quiet)
 [PASS] silent state ignores password
-[PASS] wakes on key press                state awake=True, 164 px
+[PASS] wakes on key press                state awake=True, 180 px
 [PASS] still locked after wrong password
 [PASS] fade + exit after correct password
+[PASS] space never takes a password slot  after wake pwd=0, typed=1, later space ignored
 [PASS] emergency exit message
 [PASS] WM_HOTKEY emergency path
 [PASS] double emergency -> instant force exit
-[PASS] auto sleep back to silent x5      R1..R5: awake=164 back=0
+[PASS] auto sleep back to silent x5      R1..R5: awake=180 back=0
 [PASS] sleep clears typed password x5    R1..R5: pwd 4->0, dots 116->0
 [PASS] avatar crop offset changes picture  avatar region diff=1935
 [PASS] starts without config.json
@@ -214,7 +224,7 @@ OhMyLocKScreen\
     app.rc                    资源脚本
   src\
     main.rs                   入口、模式分发、窗口消息、静默/唤醒触发
-    settings.rs               egui Material 设置界面（导航 + 卡片）
+    settings.rs               egui Muse 冷中性设置界面（导航 + 圆角卡片 + 胶囊开关）
     app.rs                    锁屏窗口：渲染、计时、头像、唤醒区图层
     state.rs                  纯状态机（静默/唤醒、次数、冷却、淡出），可单测
     ui.rs                     锁屏布局与绘制（静默只画时钟，唤醒淡入登录区）

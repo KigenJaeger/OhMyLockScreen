@@ -15,3 +15,5 @@ runtime.log
 .vscode/
 .idea/
 *.swp
+# 本地备份（可能含个人配置）
+backup/
